@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penguin Slide</title>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;900&display=swap" rel="stylesheet">
+<style>
+.pill,button{font:24px 'Lilita One',Impact,sans-serif;color:#14324A;background:rgba(247,251,255,.85);border:2px solid #fff;border-radius:18px;box-shadow:0 6px 16px rgba(20,50,74,.25)}
+.pill{position:fixed;top:14px;padding:8px 16px;user-select:none}
+#score{left:14px}#hearts{right:14px;color:#e5484d}
+button{cursor:pointer;padding:12px 24px;touch-action:none;user-select:none;transition:transform .12s}
+button:hover{transform:translateY(-3px)}button:active{transform:scale(.94)}
+#jump{position:fixed;bottom:24px;left:50%;margin-left:-60px;width:120px}
+#over,#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(20,50,74,.55);color:#F7FBFF;font:700 20px Nunito,sans-serif;text-align:center}
+#over[hidden],#menu[hidden]{display:none}
+#over h1,#menu h1{font:400 56px 'Lilita One',Impact,sans-serif;margin:0}
+#over,#menu{gap:12px;z-index:2}#menu p,#over p{margin:0}
+#worlds{display:flex;flex-wrap:wrap;gap:14px;justify-content:center}
+#worlds button{width:170px}button small{display:block;font-size:22px;color:#e08600}
+button:disabled{opacity:.55;cursor:default;transform:none}
+#stars{font-size:54px;color:#FF9F1C}
+#status{left:14px;top:76px}#status:empty{display:none}
+#mute{position:fixed;right:14px;top:76px;z-index:3;padding:8px 14px}
+#toast{position:fixed;top:22%;width:100%;text-align:center;font:40px 'Lilita One',Impact,sans-serif;color:#FF9F1C;text-shadow:0 3px 0 #14324A;pointer-events:none;opacity:0}
+#toast.show{animation:rise .9s}@keyframes rise{20%{opacity:1}100%{opacity:0;transform:translateY(-40px)}}
+@media(max-width:420px){.pill{font-size:18px}}
+#over,#menu{overflow:auto;justify-content:safe center}
+@media(max-height:480px){#over,#menu{gap:6px}#over h1,#menu h1{font-size:34px}#stars{font-size:30px}#over button,#menu button{padding:6px 18px;font-size:20px;flex:none}}
+.pop{animation:pop .3s}@keyframes pop{50%{transform:scale(1.2)}}
+html,body{margin:0;height:100%;overflow:hidden;background:#BFE6FA}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div id="score" class="pill">Fish: 0</div>
+<div id="hearts" class="pill"></div>
+<button id="jump">Jump</button>
+<div id="status" class="pill"></div>
+<div id="toast"></div>
+<button id="mute">Sound on</button>
+<div id="over" hidden><h1 id="title"></h1><div id="stars"></div><p id="result"></p><button id="again">Play again</button><button id="next">Next world</button><button id="back">Level menu</button></div>
+<div id="menu" hidden><h1>Penguin Slide</h1><p>Finish a world to unlock the next one.</p><div id="worlds"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const SKY = 0xBFE6FA, LENGTH = 400;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 180, 950);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 2000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x7fa8cc, 0.75);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1d6, 0.55);
+sun.position.set(-60, 80, 30);
+scene.add(sun);
+
+// The path of the track: s = distance downhill
+const centerX = s => 16 * Math.sin(s / 45) + 7 * Math.sin(s / 23);
+const slopeY = s => -0.22 * s;
+
+// Builds a surface from a list of sideways positions
+function makeSurface(sides, height, color) {
+  const pos = [], colors = [], index = [], n = sides.length;
+  let rows = 0;
+  for (let s = -40; s <= 560; s += 3, rows++) {
+    for (const u of sides) {
+      pos.push(centerX(s) + u, slopeY(s) + height(u, s), -s);
+      const c = new THREE.Color(color(u, s));
+      colors.push(c.r, c.g, c.b);
+    }
+  }
+  for (let r = 0; r < rows - 1; r++) {
+    for (let i = 0; i < n - 1; i++) {
+      const a = r * n + i, b = a + n;
+      index.push(a, a + 1, b, a + 1, b + 1, b);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+}
+
+// Snow track with raised sides
+makeSurface(
+  [-12.5, -11, -9.5, -8, -6, -3, 0, 3, 6, 8, 9.5, 11, 12.5],
+  u => {
+    const a = Math.abs(u);
+    if (a > 11) return -2.5;
+    return a > 6 ? Math.pow((a - 6) / 5, 2) * 4 : 0;
+  },
+  (u, s) => Math.abs(u) >= 9.5 ? 0x8ccdf0 : (Math.floor(s / 9) % 2 ? 0xf7fbff : 0xe6f3fc)
+);
+
+// Snowy land around the track
+const groundSides = [-220, -130, -80, -45, -25, -12, 0, 12, 25, 45, 80, 130, 220];
+const rise = u => -2.6 + Math.max(0, Math.abs(u) - 25) * 0.16;
+makeSurface(groundSides, rise, () => 0xf2f8fd);
+
+function groundHeight(u) {
+  const i = groundSides.findIndex(v => v >= u);
+  const a = groundSides[i - 1], b = groundSides[i];
+  return rise(a) + (rise(b) - rise(a)) * (u - a) / (b - a);
+}
+
+// Pine trees
+const trunkGeo = new THREE.CylinderGeometry(0.4, 0.55, 2, 6);
+const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a32 });
+const pineMat = new THREE.MeshLambertMaterial({ color: 0x1F4D45 });
+const snowMat = new THREE.MeshLambertMaterial({ color: 0xF7FBFF });
+const coneGeo = new THREE.ConeGeometry(1, 1, 8);
+
+function cone(parent, mat, radius, height, y) {
+  const m = new THREE.Mesh(coneGeo, mat);
+  m.scale.set(radius, height, radius);
+  m.position.y = y;
+  parent.add(m);
+}
+
+for (let i = 0; i < 420; i++) {
+  const s = Math.random() * 520 - 20;
+  const u = (i % 2 ? 1 : -1) * (15 + Math.pow(Math.random(), 1.6) * 75);
+  const tree = new THREE.Group();
+  const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+  trunk.position.y = 1;
+  tree.add(trunk);
+  cone(tree, pineMat, 2.8, 3.6, 3.2);
+  cone(tree, pineMat, 2.2, 3.2, 5);
+  cone(tree, pineMat, 1.5, 2.8, 6.7);
+  cone(tree, snowMat, 0.7, 1.2, 7.6);
+  tree.position.set(centerX(s) + u, slopeY(s) + groundHeight(u) - 0.3, -s);
+  tree.scale.setScalar(0.7 + Math.random() * 0.8);
+  scene.add(tree);
+}
+
+// Far mountains
+const rockMat = new THREE.MeshLambertMaterial({ color: 0x6f93b5 });
+for (let i = 0; i < 13; i++) {
+  const height = 110 + Math.random() * 90, radius = height * 0.8;
+  const peak = new THREE.Group();
+  cone(peak, rockMat, radius, height, height / 2);
+  cone(peak, snowMat, radius * 0.36, height * 0.35, height * 0.828);
+  peak.position.set((i - 6) * 90, slopeY(LENGTH) - 40, -650 - Math.random() * 100);
+  scene.add(peak);
+}
+
+// Penguin made from simple shapes (it faces forward, toward -z)
+const penguin = new THREE.Group();
+const navy = new THREE.MeshLambertMaterial({ color: 0x14324A });
+const white = new THREE.MeshLambertMaterial({ color: 0xF7FBFF });
+const orange = new THREE.MeshLambertMaterial({ color: 0xFF9F1C });
+const ball = new THREE.SphereGeometry(1, 20, 16);
+
+function part(geo, mat, x, y, z, sx, sy, sz) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  penguin.add(m);
+  return m;
+}
+
+part(ball, navy, 0, 1.05, 0, 1.15, 0.95, 1.7);          // body
+part(ball, white, 0, 0.8, -0.1, 1.05, 0.8, 1.6);        // belly
+part(ball, navy, 0, 1.8, -1.45, 0.8, 0.8, 0.8);         // head
+for (const x of [-0.33, 0.33]) {
+  part(ball, white, x, 2.05, -2.07, 0.21, 0.23, 0.15);  // eye
+  part(ball, navy, x, 2.05, -2.21, 0.09, 0.11, 0.06);   // pupil
+}
+part(coneGeo, orange, 0, 1.73, -2.4, 0.28, 0.7, 0.2).rotation.x = -Math.PI / 2; // beak
+for (const side of [-1, 1]) {
+  part(ball, navy, side * 1.3, 1, -0.2, 0.7, 0.14, 0.45).rotation.z = -side * 0.3; // flipper
+  part(ball, orange, side * 0.5, 0.45, 1.65, 0.35, 0.15, 0.6);                     // foot
+}
+penguin.rotation.order = 'YXZ';
+scene.add(penguin);
+
+// Controls: arrow keys, A / D, or hold the left / right half of the screen
+const keys = {};
+let touch = 0;
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+const canvas = renderer.domElement;
+canvas.style.touchAction = 'none';
+const fingers = new Map();
+canvas.addEventListener('pointerdown', e => {
+  touch = e.clientX < innerWidth / 2 ? -1 : 1;
+  fingers.set(e.pointerId, touch);
+});
+for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+  if (fingers.delete(e.pointerId)) touch = [...fingers.values()].pop() || 0;
+});
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  fingers.clear();
+  touch = 0;
+});
+
+// Fish to collect, rocks and snowmen to avoid
+const fishMat = new THREE.MeshLambertMaterial({ color: 0x1E88E5 });
+const rockObstacle = new THREE.MeshLambertMaterial({ color: 0x66788a });
+const stoneGeo = new THREE.DodecahedronGeometry(1);
+const items = [];
+
+function mesh(group, geo, mat, x, y, z, sx, sy = sx, sz = sx) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  group.add(m);
+  return m;
+}
+
+const iceMat = new THREE.MeshLambertMaterial({ color: 0x8ccdf0, transparent: true, opacity: 0.9 });
+const sealMat = new THREE.MeshLambertMaterial({ color: 0x7d8794 });
+const redMat = new THREE.MeshLambertMaterial({ color: 0xe5484d });
+const ring = new THREE.TorusGeometry(1, 0.3, 8, 20, Math.PI);
+const wallAt = u => Math.pow(Math.max(0, Math.abs(u) - 6) / 5, 2) * 4;
+
+function addItem(type, at, side, air = 0) {
+  const g = new THREE.Group();
+  if (type === 'fish') {
+    mesh(g, ball, fishMat, 0, 0, 0, 0.9, 0.5, 0.3);
+    mesh(g, coneGeo, fishMat, -1.15, 0, 0, 0.5, 0.8, 0.15).rotation.z = -Math.PI / 2;
+    mesh(g, ball, white, 0.5, 0.12, 0, 0.13, 0.13, 0.34);
+  } else if (type === 'rock') {
+    mesh(g, stoneGeo, rockObstacle, 0, 0.6, 0, 1.3, 1, 1.1);
+    mesh(g, ball, white, 0, 1.45, 0, 0.8, 0.25, 0.7);
+  } else if (type === 'ramp') {
+    mesh(g, box, iceMat, 0, 0.6, 0, 4, 0.35, 4).rotation.x = 0.35;
+  } else if (type === 'seal') {
+    mesh(g, ball, sealMat, 0, 0.7, 0, 1.7, 0.75, 1);
+    mesh(g, ball, sealMat, 1.3, 1.45, 0, 0.7);
+    mesh(g, ball, navy, 1.6, 1.65, 0.6, 0.12);
+    mesh(g, ball, navy, 1.95, 1.4, 0.15, 0.2);
+  } else if (type === 'magnet') {
+    mesh(g, ring, redMat, 0, 0, 0, 0.8);
+    for (const x of [-0.8, 0.8]) mesh(g, box, white, x, -0.3, 0, 0.5, 0.6, 0.5);
+  } else if (type === 'shield') {
+    mesh(g, stoneGeo, iceMat, 0, 0, 0, 0.9);
+  } else if (type === 'heart') {
+    for (const x of [-0.35, 0.35]) mesh(g, ball, redMat, x, 0.2, 0, 0.5);
+    mesh(g, coneGeo, redMat, 0, -0.35, 0, 0.8, 1, 0.5).rotation.z = Math.PI;
+  } else {
+    mesh(g, ball, white, 0, 0.9, 0, 1.15);
+    mesh(g, ball, white, 0, 2.3, 0, 0.8);
+    mesh(g, ball, white, 0, 3.35, 0, 0.55);
+    mesh(g, coneGeo, orange, 0, 3.35, 0.75, 0.16, 0.6, 0.16).rotation.x = Math.PI / 2;
+    for (const x of [-0.2, 0.2]) mesh(g, ball, navy, x, 3.55, 0.48, 0.09);
+    mesh(g, coneGeo, navy, 0, 4.15, 0, 0.55, 0.7, 0.55);
+  }
+  const pickup = ['fish', 'magnet', 'shield', 'heart'].includes(type);
+  const lift = pickup ? 1.4 + air : -0.1;
+  g.position.set(centerX(at) + side, slopeY(at) + wallAt(side) + lift, -at);
+  scene.add(g);
+  items.push({ type, s: at, u: side, air, lift, pickup, mesh: g });
+}
+
+const lanes = [-5, 0, 5];
+function buildItems() {
+  const powers = { 2: 'magnet', 6: 'shield', 10: 'heart', 14: 'magnet' };
+  for (let at = 45, row = 0; at < LENGTH - 15; at += 22, row++) {
+    const lane = Math.floor(Math.random() * 3);
+    const ramp = row % 5 === 3;
+    const type = ramp ? 'ramp' : row % 5 === 0 && row ? 'seal' : row % 2 ? 'snowman' : 'rock';
+    addItem(type, at, lanes[lane]);
+    const fishLane = ramp ? lanes[lane] : lanes[(lane + 1 + row % 2) % 3];
+    for (let k = 0; k < 3; k++) addItem('fish', at + 6 + k * 4, fishLane, ramp ? 3.5 : 0);
+    if (powers[row]) addItem(powers[row], at + 11, lanes[(lanes.indexOf(fishLane) + 1) % 3]);
+  }
+}
+
+// Finish line
+const finish = new THREE.Group();
+const box = new THREE.BoxGeometry(1, 1, 1);
+for (let i = 0; i < 12; i++) {
+  for (let j = 0; j < 2; j++) {
+    const mat = (i + j) % 2 ? navy : white;
+    mesh(finish, box, mat, i - 5.5, 0.05, j - 0.5, 1, 0.2, 1);  // on the snow
+    mesh(finish, box, mat, i - 5.5, 7 + j, 0, 1, 1, 0.3);       // banner
+  }
+}
+for (const x of [-6.4, 6.4]) mesh(finish, box, orange, x, 4.2, 0, 0.6, 9, 0.6);
+finish.position.set(centerX(LENGTH), slopeY(LENGTH), -LENGTH);
+scene.add(finish);
+
+// The 3 worlds
+const WORLDS = [
+  { name: 'Day',          sky: 0xBFE6FA, light: 0xffffff, power: 0.75, sun: 0xfff1d6, sunPower: 0.55 },
+  { name: 'Sunset',       sky: 0xF7A889, light: 0xffc9b0, power: 0.65, sun: 0xff8a3d, sunPower: 0.7 },
+  { name: 'Aurora night', sky: 0x0B1B3A, light: 0x8fb4ff, power: 0.55, sun: 0x66ffcc, sunPower: 0.3 }
+];
+
+const aurora = new THREE.Group();
+[0x3dffa8, 0x45d9ff, 0xb070ff].forEach((color, i) => {
+  const geo = new THREE.PlaneGeometry(900, 70, 60, 1);
+  const pos = geo.attributes.position;
+  for (let v = 0; v < pos.count; v++) pos.setY(v, pos.getY(v) + Math.sin(pos.getX(v) / 70 + i * 2) * 30);
+  const ribbon = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.3, fog: false, depthWrite: false,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+  }));
+  ribbon.position.set(i * 60 - 60, 40 + i * 45, -800);
+  aurora.add(ribbon);
+});
+scene.add(aurora);
+
+// Saved stars (best result for each world)
+let best = [0, 0, 0], world = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem('penguinSlideStars'));
+  if (Array.isArray(saved)) best = best.map((_, i) => Math.min(3, Number(saved[i]) || 0));
+} catch (e) {}
+const starText = n => '★'.repeat(n) + '☆'.repeat(3 - n);
+
+// Score, hearts and jumping
+const $ = id => document.getElementById(id);
+let fish = 0, hearts = 3, safe = 0, height = 0, upSpeed = 0, over = false, time = 0;
+
+let score = 0, combo = 0, comboTime = 0, magnet = 0, shield = false, ramped = false, spin = 0;
+
+// Sounds (made in code, no files needed)
+let audio, muted = false;
+try { muted = localStorage.getItem('penguinSlideMuted') === '1'; } catch (e) {}
+const showMute = () => $('mute').textContent = muted ? 'Sound off' : 'Sound on';
+showMute();
+function beep(from, to, length, type = 'sine', delay = 0) {
+  if (muted || !audio) return;
+  const t = audio.currentTime + delay, osc = audio.createOscillator(), gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + length);
+  gain.gain.setValueAtTime(0.12, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + length);
+  osc.connect(gain);
+  gain.connect(audio.destination);
+  osc.start(t);
+  osc.stop(t + length);
+}
+function unlockAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!audio && Ctx) audio = new Ctx();
+  if (audio) audio.resume();
+}
+$('mute').onclick = () => {
+  muted = !muted;
+  showMute();
+  try { localStorage.setItem('penguinSlideMuted', muted ? '1' : '0'); } catch (e) {}
+  $('mute').blur();
+};
+
+// Falling snow
+const dot = document.createElement('canvas');
+dot.width = dot.height = 32;
+const pen = dot.getContext('2d');
+pen.fillStyle = '#fff';
+pen.arc(16, 16, 15, 0, Math.PI * 2);
+pen.fill();
+const flakes = new Float32Array(900 * 3).map((_, i) => Math.random() * (i % 3 === 1 ? 40 : 80));
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(flakes, 3));
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({
+  size: 0.35, map: new THREE.CanvasTexture(dot), transparent: true, depthWrite: false
+}));
+snow.frustumCulled = false;
+scene.add(snow);
+function fall(dt) {
+  for (let i = 0; i < flakes.length; i += 3) {
+    flakes[i + 1] -= dt * 4;
+    if (flakes[i + 1] < 0) flakes[i + 1] += 40;
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+  snow.position.set(camera.position.x - 40, camera.position.y - 20, camera.position.z - 70);
+}
+
+const bubble = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color: 0x8ccdf0, transparent: true, opacity: 0.28, depthWrite: false }));
+bubble.position.set(0, 1.2, -0.3);
+bubble.scale.set(2.2, 2, 2.9);
+penguin.add(bubble);
+
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.remove('show');
+  void $('toast').offsetWidth;
+  $('toast').classList.add('show');
+}
+
+function showHud() {
+  $('score').textContent = 'Fish: ' + fish + '  Score: ' + score;
+  bubble.visible = shield;
+  $('hearts').textContent = '♥'.repeat(hearts) + '♡'.repeat(3 - hearts);
+}
+function pop(id) {
+  $(id).classList.remove('pop');
+  void $(id).offsetWidth;
+  $(id).classList.add('pop');
+}
+function jump() {
+  if (over) return;
+  if (height === 0 && upSpeed <= 0) {
+    upSpeed = 13;
+    beep(300, 700, 0.18);
+  } else if (ramped && spin === 0) {
+    spin = 0.001;
+    beep(500, 1100, 0.4, 'triangle');
+  }
+}
+function checkItems(dt) {
+  for (const it of items) {
+    if (it.type === 'seal') {
+      it.u = 6 * Math.sin(time * 1.6 + it.s);
+      it.mesh.position.x = centerX(it.s) + it.u;
+      it.mesh.rotation.y = Math.cos(time * 1.6 + it.s) < 0 ? Math.PI : 0;
+    } else if (it.pickup) {
+      it.mesh.rotation.y = time * 3;
+    }
+    if (!it.mesh.visible) continue;
+
+    // the magnet pulls nearby fish to the penguin
+    if (magnet > 0 && it.type === 'fish' && it.s - s < 14 && it.s - s > -2) {
+      const k = Math.min(1, dt * 9);
+      it.s += (s - it.s) * k;
+      it.u += (u - it.u) * k;
+      it.air += (height - it.air) * k;
+      it.mesh.position.set(centerX(it.s) + it.u, slopeY(it.s) + wallAt(it.u) + 1.4 + it.air, -it.s);
+    }
+
+    const wide = it.type === 'ramp' || it.type === 'seal' ? 2.6 : 1.8;
+    if (Math.abs(it.s - s) > 1.8 || Math.abs(it.u - u) > wide) continue;
+
+    if (it.type === 'ramp') {
+      if (height < 1 && !ramped) {
+        upSpeed = 18;
+        ramped = true;
+        toast(matchMedia('(pointer: coarse)').matches ? 'Tap Jump to spin!' : 'Press Space to spin!');
+        beep(200, 900, 0.35, 'sawtooth');
+      }
+    } else if (it.pickup) {
+      if (Math.abs(height - it.air) > 3) continue;
+      it.mesh.visible = false;
+      if (it.type === 'fish') {
+        fish++;
+        combo++;
+        comboTime = 2;
+        const times = Math.min(5, 1 + Math.floor(combo / 3));
+        score += 10 * times;
+        if (times > 1) toast('Combo x' + times);
+        beep(600 + times * 120, 1200 + times * 120, 0.12);
+      } else {
+        if (it.type === 'magnet') magnet = 8;
+        if (it.type === 'shield') shield = true;
+        if (it.type === 'heart') hearts < 3 ? hearts++ : score += 25;
+        toast({ magnet: 'Fish magnet!', shield: 'Shield up!', heart: 'Extra heart!' }[it.type]);
+        [523, 659, 784].forEach((f, i) => beep(f, f, 0.15, 'triangle', i * 0.08));
+      }
+      showHud();
+      pop('score');
+    } else if (safe <= 0 && height < (it.type === 'snowman' ? 2.1 : 1.4)) {
+      safe = 1.5;
+      combo = 0;
+      if (shield) {
+        shield = false;
+        toast('Shield saved you!');
+      } else {
+        hearts--;
+        pop('hearts');
+      }
+      beep(180, 50, 0.3, 'square');
+      showHud();
+      if (hearts === 0) return end(false);
+    }
+  }
+}
+
+function end(won) {
+  over = true;
+  touch = 0;
+  penguin.visible = true;
+  let stars = 0;
+  if (won) {
+    const total = items.filter(it => it.type === 'fish').length;
+    stars = fish >= total * 0.8 ? 3 : fish >= total * 0.5 ? 2 : 1;
+    best[world] = Math.max(best[world], stars);
+    try { localStorage.setItem('penguinSlideStars', JSON.stringify(best)); } catch (e) {}
+  }
+  $('title').textContent = won ? 'You made it!' : 'Game over';
+  $('stars').textContent = won ? starText(stars) : '';
+  $('result').textContent = 'You caught ' + fish + ' fish. Score: ' + score;
+  $('next').hidden = !won || world === 2;
+  $('jump').hidden = true;
+  if (won) [523, 659, 784, 1047].forEach((f, i) => beep(f, f, 0.2, 'triangle', i * 0.12));
+  $('over').hidden = false;
+  $('again').focus();
+}
+
+// Set up a world, ready at the top of the hill
+function load(i) {
+  world = i;
+  const w = WORLDS[i];
+  scene.background.set(w.sky);
+  scene.fog.color.set(w.sky);
+  hemi.color.set(w.light);
+  hemi.intensity = w.power;
+  sun.color.set(w.sun);
+  sun.intensity = w.sunPower;
+  aurora.visible = i === 2;
+
+  for (const it of items) scene.remove(it.mesh);
+  items.length = 0;
+  buildItems();
+
+  s = u = sideSpeed = height = upSpeed = safe = fish = touch = 0;
+  for (const k in keys) keys[k] = false;
+  hearts = 3;
+  score = combo = comboTime = magnet = spin = 0;
+  shield = ramped = false;
+  penguin.visible = true;
+  showHud();
+  over = false;
+  update(0);
+  over = true;
+}
+
+function start(i) {
+  unlockAudio();
+  load(i);
+  over = false;
+  $('menu').hidden = $('over').hidden = true;
+  $('jump').hidden = false;
+  document.activeElement.blur();
+  clock.getDelta();
+}
+
+function showMenu() {
+  load(world);
+  $('over').hidden = true;
+  $('worlds').innerHTML = '';
+  WORLDS.forEach((w, i) => {
+    const button = document.createElement('button');
+    button.disabled = i > 0 && best[i - 1] === 0;
+    button.innerHTML = (button.disabled ? '🔒 ' : '') + w.name + '<small>' + starText(best[i]) + '</small>';
+    button.onclick = () => start(i);
+    $('worlds').appendChild(button);
+  });
+  $('menu').hidden = false;
+  $('jump').hidden = true;
+}
+
+$('jump').addEventListener('pointerdown', jump);
+$('jump').addEventListener('click', e => { if (e.detail === 0) jump(); });
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'KeyW'].includes(e.code) && !over) {
+    e.preventDefault();
+    if (!e.repeat) jump();
+  }
+});
+$('again').onclick = () => start(world);
+$('next').onclick = () => start(world + 1);
+$('back').onclick = showMenu;
+
+// Movement
+const SPEED = 24;
+let s = 0, u = 0, sideSpeed = 0;
+const camTarget = new THREE.Vector3();
+const clock = new THREE.Clock();
+
+function update(dt) {
+  if (over) return;
+  let steer = touch;
+  if (keys.ArrowLeft || keys.KeyA) steer = -1;
+  if (keys.ArrowRight || keys.KeyD) steer = 1;
+
+  sideSpeed += (steer * 12 - sideSpeed) * Math.min(1, dt * 6);
+  s += SPEED * dt;
+  u += sideSpeed * dt;
+  if (Math.abs(u) > 8.5) {          // bump into the raised side
+    u = Math.sign(u) * 8.5;
+    sideSpeed = 0;
+  }
+  upSpeed -= 32 * dt;
+  height = Math.max(0, height + upSpeed * dt);
+  if (height === 0) {
+    upSpeed = spin = 0;
+    ramped = false;
+  }
+  if (spin > 0) {
+    spin += dt / 0.5;
+    if (spin >= 1) {
+      spin = 0;
+      score += 50;
+      toast('Spin +50');
+      showHud();
+    }
+  }
+  comboTime -= dt;
+  if (comboTime <= 0) combo = 0;
+  magnet -= dt;
+  const status = magnet > 0 ? 'Magnet ' + Math.ceil(magnet) + 's' : '';
+  $('status').textContent = [status, shield ? 'Shield' : ''].filter(Boolean).join(' + ');
+  safe -= dt;
+  time += dt;
+  checkItems(dt);
+  if (!over && s >= LENGTH) end(true);
+  penguin.visible = over || safe <= 0 || Math.floor(time * 10) % 2 === 0;
+
+  const wall = Math.pow(Math.max(0, Math.abs(u) - 6) / 5, 2) * 4;
+  penguin.position.set(centerX(s) + u, slopeY(s) + wall - 0.2 + height, -s);
+  const bend = centerX(s + 1) - centerX(s);
+  penguin.rotation.set(-Math.atan(0.22), -Math.atan(bend) - sideSpeed * 0.035, -sideSpeed * 0.02);
+
+  penguin.rotation.y += spin * Math.PI * 2;
+
+  // Camera follows behind and above
+  const back = s - 13;
+  camTarget.set(centerX(back) + u * 0.7, slopeY(s) + 8.5, -back);
+  if (dt === 0) camera.position.copy(camTarget);
+  else camera.position.lerp(camTarget, Math.min(1, dt * 6));
+  camera.lookAt(centerX(s + 14) + u * 0.5, slopeY(s + 14) + 1.5, -(s + 14));
+}
+
+function resize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+}
+addEventListener('resize', resize);
+resize();
+showMenu();
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  update(dt);
+  fall(dt);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
